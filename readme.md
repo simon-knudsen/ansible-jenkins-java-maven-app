@@ -1,136 +1,140 @@
-# Ansible Integration in Jenkins
+# Ansible Integration with Jenkins CI/CD
 
-A demo project that integrates **Ansible** into a **Jenkins** CI/CD pipeline. Jenkins connects to a dedicated Ansible Control Node, copies the playbook, configuration files, and SSH keys to it, prepares the server, and then runs the playbook there to configure two AWS EC2 instances (the Managed Nodes).
+Automate AWS EC2 server configuration using Ansible as part of a Jenkins CI/CD pipeline.
 
-## Technologies Used
+This project demonstrates how Jenkins can delegate infrastructure configuration to a dedicated Ansible Control Node, which then connects to and configures multiple AWS EC2 instances.
 
-Ansible · Jenkins · DigitalOcean · AWS · Boto3 · Docker · Java · Maven · Linux · Git
+Instead of managing each server manually, Ansible uses a playbook and dynamic AWS inventory to automate the installation of Docker and Docker Compose across the managed instances.
 
-## Project Description
+<br>
 
-- Create and configure a dedicated server for Jenkins
-- Create and configure a dedicated server for the Ansible Control Node
-- Write an Ansible playbook that configures 2 EC2 instances
-- Add SSH key file credentials in Jenkins for the Ansible Control Node server and the Ansible Managed Node servers
-- Configure Jenkins to execute the Ansible playbook on the remote Ansible Control Node server as part of the CI/CD pipeline
-- The Jenkinsfile does the following:
-  1. Connects to the remote Ansible Control Node server
-  2. Copies the Ansible playbook and configuration files to the remote Ansible Control Node server
-  3. Copies the SSH keys for the Ansible Managed Node servers to the Ansible Control Node server
-  4. Installs Ansible, Python 3 and Boto3 on the Ansible Control Node server
-  5. With everything installed and copied, executes the playbook remotely on the Control Node, which configures the 2 EC2 Managed Nodes
+## 🛠️ Technologies Used
 
-## Architecture
+| Technology | Purpose |
+|---|---|
+| Jenkins | CI/CD pipeline orchestration |
+| Ansible | Automated server configuration |
+| AWS EC2 | Managed servers |
+| DigitalOcean | Hosts Jenkins and the Ansible Control Node |
+| Python & Boto3 | AWS dynamic inventory |
+| Docker | Container runtime installed on EC2 |
+| Java & Maven | Application and build tooling |
+| Linux & Bash | Server administration and scripting |
+| Git & GitHub | Source control |
 
-The setup uses three kinds of servers:
+<br>
+
+## ✨ Key Features
+
+- **Jenkins CI/CD integration:** Automates the execution of Ansible as part of a Jenkins pipeline.
+- **Dedicated Ansible Control Node:** Separates configuration management from the Jenkins server.
+- **Dynamic AWS inventory:** Discovers EC2 instances in AWS instead of relying on hardcoded IP addresses.
+- **Automated server configuration:** Installs Docker and Docker Compose on managed EC2 instances.
+- **SSH-based communication:** Uses SSH credentials to securely connect between servers.
+
+<br>
+
+## 🏗️ Architecture
+
+The project uses three types of servers:
 
 | Server | Hosted on | Role |
 |---|---|---|
-| Jenkins server | DigitalOcean | Runs the CI/CD pipeline |
-| Ansible Control Node | DigitalOcean (Ubuntu) | Holds the playbook and executes it |
-| 2 × Managed Nodes | AWS EC2 (Amazon Linux, `eu-central-1`) | Configured by Ansible |
+| Jenkins Server | DigitalOcean | Runs the CI/CD pipeline |
+| Ansible Control Node | DigitalOcean (Ubuntu) | Receives and executes the Ansible playbook |
+| 2 × Managed Nodes | AWS EC2 (Amazon Linux) | Servers configured by Ansible |
 
-Jenkins never talks to the EC2 instances directly. It hands everything to the Control Node, and the Control Node connects to the Managed Nodes over SSH.
+**Important:** Jenkins does not connect directly to the EC2 instances. It transfers the required files and credentials to the Ansible Control Node. Ansible then connects to the managed EC2 instances over SSH.
 
-![Ansible Control Node managing two EC2 servers](images/nodes.png)
-*The Ansible Server (Control Node) configures the two EC2 Managed Servers.*
+<!-- NEW DIAGRAM: Create and save as images/ansible-jenkins-architecture.png -->
 
-## Project Structure
+![Jenkins and Ansible architecture](images/ansible-jenkins-architecture.png)
 
-The pipeline and Ansible files are on the `feature/ansible` branch.
+*Complete architecture showing Jenkins delegating server configuration to the Ansible Control Node, which manages the two AWS EC2 instances.*
 
-```
-.
-├── Jenkinsfile                    # Pipeline: copy files, then run the playbook remotely
-├── prepare-ansible-server.sh      # Installs Ansible and Boto3 on the Control Node
-└── ansible/
-    ├── ansible.cfg                # Ansible defaults (inventory, remote user, key file)
-    ├── inventory_aws_ec2.yaml     # Dynamic inventory using the aws_ec2 plugin
-    └── my-playbook.yaml           # Installs Docker and Docker Compose on the EC2 nodes
-```
+<br>
 
-### Ansible configuration
+## ⚙️ How the Pipeline Works
 
-[`ansible/ansible.cfg`](ansible/ansible.cfg) disables host key checking, enables the `aws_ec2` inventory plugin, and connects as `ec2-user` using the SSH key that Jenkins copies to `~/ssh-key.pem`.
+The Jenkins pipeline automates the preparation and execution of Ansible on the remote Control Node.
 
-[`ansible/inventory_aws_ec2.yaml`](ansible/inventory_aws_ec2.yaml) uses a **dynamic inventory**. Instead of hard-coding IP addresses, Ansible queries AWS (through Boto3) for the EC2 instances in `eu-central-1` and groups them by tags and instance type.
+<br>
 
-### Playbook
+### 1. Copy Files to the Ansible Control Node
 
-[`ansible/my-playbook.yaml`](ansible/my-playbook.yaml) contains two plays that run against all discovered hosts:
+Jenkins connects to the Control Node using SSH credentials and transfers the required files:
 
-1. **Install Docker**: installs Docker with `yum` and starts the Docker daemon.
-2. **Install Docker Compose**: detects the machine architecture and downloads the matching Docker Compose CLI plugin into `~/.docker/cli-plugins`.
+- Ansible playbook
+- Ansible configuration file
+- Dynamic inventory configuration
+- SSH private key for accessing the EC2 instances
 
-## Jenkins Setup
-
-Two SSH credentials are stored in Jenkins:
-
-| Credential ID | Used for |
-|---|---|
-| `ansible-server-key` | SSH access from Jenkins to the Ansible Control Node |
-| `ec2-server-key` | SSH key the Control Node uses to reach the EC2 Managed Nodes |
-
-The pipeline uses the **SSH Agent** and **SSH Pipeline Steps** plugins (`sshagent`, `sshScript`, `sshCommand`).
-
-## Pipeline Stages
-
-### Stage 1: Copy files to the Ansible server
-
-Jenkins uses `scp` to copy everything in the `ansible/` folder to the Control Node's `/root` directory. It then copies the EC2 private key from the `ec2-server-key` credential to `/root/ssh-key.pem`, so Ansible can SSH into the Managed Nodes.
-
-```groovy
-sshagent(['ansible-server-key']) {
-    sh "scp -o StrictHostKeyChecking=no ansible/* root@${ANSIBLE_SERVER}:/root"
-
-    withCredentials([sshUserPrivateKey(credentialsId: 'ec2-server-key', keyFileVariable: 'keyfile', usernameVariable: 'user')]) {
-        sh 'scp $keyfile root@$ANSIBLE_SERVER:/root/ssh-key.pem'
-    }
-}
-```
+<br>
 
 ![Jenkins stage view after the copy stage](images/copy_files_to_ansible_server.png)
-*First pipeline run: the "copy files to ansible server" stage completes.*
 
-After the stage runs, the playbook, configuration, inventory, and SSH key are all on the Control Node:
+*Jenkins pipeline stage responsible for transferring files to the Ansible Control Node.*
+
+<br>
 
 ![Files present on the Ansible Control Node](images/files_copied.png)
-*`ansible.cfg`, `inventory_aws_ec2.yaml`, `my-playbook.yaml` and `ssh-key.pem` copied to `/root` on the Control Node.*
 
-### Stage 2: Prepare the server and execute the Ansible playbook
+*Files transferred to the Control Node.*
 
-Jenkins opens an SSH session to the Control Node and first runs [`prepare-ansible-server.sh`](prepare-ansible-server.sh), which installs the tools the playbook needs:
+<br>
 
-```bash
-#!/usr/bin/env bash
+### 2. Prepare the Control Node
 
-apt update
-apt install ansible -y
-apt install python3-boto3
-```
+Jenkins executes a preparation script on the remote server to install the required dependencies:
 
-![Jenkins running the prepare script on the Ansible server](images/shell%20script.png)
-*Jenkins runs `prepare-ansible-server.sh` on the Ansible server through `sshScript`.*
+- Ansible
+- Python 3
+- Boto3
 
-With Ansible and Boto3 installed, Jenkins runs the playbook remotely:
+Boto3 allows Ansible to query AWS and discover EC2 instances through its dynamic inventory plugin.
 
-```groovy
-sshScript remote: remote, script: "prepare-ansible-server.sh"
-sshCommand remote: remote, command: "ansible-playbook my-playbook.yaml"
-```
+![Ansible Control Node preparation](images/shell%20script.png)
 
-![Ansible playbook output from the Jenkins console](images/playbook-executed.png)
-*`ansible-playbook my-playbook.yaml` running on the Control Node. In this run the `aws_ec2` inventory could not be parsed because no AWS credentials were set up on the Control Node (`/root/.aws/credentials`), so no hosts were matched.*
+*Jenkins remotely executes the preparation script on the Ansible Control Node.*
 
-Both stages complete successfully in the Jenkins stage view:
+<br>
 
-![Jenkins stage view with both stages successful](images/ansible-playbook-success.png)
-*Run #2: "copy files to ansible server" and "execute ansible playbook" both pass.*
+### 3. Execute the Ansible Playbook
 
-## Prerequisites
+Once the Control Node is prepared, Jenkins executes the Ansible playbook remotely.
 
-- A Jenkins server with the SSH Agent and SSH Pipeline Steps plugins installed
-- An Ubuntu server for the Ansible Control Node, reachable from Jenkins as `root`
-- 2 EC2 instances in `eu-central-1` running Amazon Linux, created with the key pair stored as `ec2-server-key`
-- AWS credentials on the Control Node (for example `/root/.aws/credentials`) so the dynamic inventory can discover the EC2 instances
-- `ANSIBLE_SERVER` in the Jenkinsfile set to the Control Node's IP address
+The playbook is designed to use AWS EC2 dynamic inventory to discover the managed instances and run the following tasks:
+
+1. Install Docker.
+2. Start the Docker service.
+3. Detect the machine architecture.
+4. Install the matching Docker Compose CLI plugin.
+
+![Ansible playbook execution output](images/playbook-executed.png)
+
+*The playbook execution output. In this run, the dynamic inventory failed to load, so no managed hosts matched the playbook.*
+
+<br>
+
+### 4. Pipeline Execution
+
+The Jenkins pipeline consists of three stages:
+
+1. Declarative: Checkout SCM
+2. Copy files to Ansible server
+3. Execute Ansible playbook
+
+![Jenkins pipeline stage view](images/ansible-playbook-success.png)
+
+*Jenkins pipeline showing all three stages completed.*
+
+<br>
+
+## 📚 What I Learned
+
+- **Ansible:** Writing playbooks, configuring inventory, and automating server setup.
+- **Dynamic Inventory:** Discovering AWS EC2 instances automatically using the Ansible AWS EC2 plugin and Boto3.
+- **Jenkins:** Integrating Ansible into a CI/CD pipeline and orchestrating remote execution.
+- **SSH & Credentials:** Managing SSH access and transferring private keys between servers.
+- **Linux Administration:** Preparing Ubuntu and Amazon Linux servers using Bash and package managers.
+- **Automation:** Separating pipeline orchestration from configuration management using a dedicated Control Node.
