@@ -80,6 +80,10 @@ The pipeline consists of three stages:
 2. **Copy files to ansible server**: files and credentials are transferred to the Control Node.
 3. **Execute ansible playbook**: the Control Node is prepared and the playbook is run against the EC2 instances.
 
+![Jenkins Stage View with all three stages green](images/pipeline-overview-green.png)
+
+*Jenkins Stage View of the successful run (build #1): all three stages completed, total run time about 2 min 35 s. The full console output of this build is shown in [Full Pipeline Run](#5-full-pipeline-run) below.*
+
 <br>
 
 ### 1. Copy Files to the Ansible Control Node
