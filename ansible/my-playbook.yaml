@@ -27,3 +27,20 @@
         url: "https://github.com/docker/compose/releases/latest/download/docker-compose-linux-{{ remote_arch.stdout }}"
         dest: ~/.docker/cli-plugins/docker-compose
         mode: +x
+
+- name: Verify installation
+  hosts: all
+  tasks:
+    - name: Get Docker version
+      command: docker --version
+      register: docker_version
+      changed_when: false
+    - name: Get Docker Compose version
+      command: docker compose version
+      register: compose_version
+      changed_when: false
+    - name: Show installed versions
+      debug:
+        msg:
+          - "{{ docker_version.stdout }}"
+          - "{{ compose_version.stdout }}"

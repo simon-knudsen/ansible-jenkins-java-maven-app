@@ -1,7 +1,7 @@
-pipeline {   
+pipeline {
   agent any
   environment {
-    ANSIBLE_SERVER = "159.65.58.234"
+    ANSIBLE_SERVER = "68.183.43.64"
   }
   stages {
     stage("copy files to ansible server") {
@@ -13,6 +13,12 @@ pipeline {
 
             withCredentials([sshUserPrivateKey(credentialsId: 'ec2-server-key', keyFileVariable: 'keyfile', usernameVariable: 'user')]) {
               sh 'scp $keyfile root@$ANSIBLE_SERVER:/root/ssh-key.pem'
+            }
+
+            // AWS credentials for the aws_ec2 dynamic inventory (boto3) on the control node
+            withCredentials([file(credentialsId: 'aws-credentials', variable: 'AWS_CREDS')]) {
+              sh 'ssh -o StrictHostKeyChecking=no root@$ANSIBLE_SERVER "mkdir -p /root/.aws && chmod 700 /root/.aws"'
+              sh 'scp $AWS_CREDS root@$ANSIBLE_SERVER:/root/.aws/credentials'
             }
           }
         }
@@ -31,10 +37,11 @@ pipeline {
             remote.user = user
             remote.identityFile = keyfile
             sshScript remote: remote, script: "prepare-ansible-server.sh"
+            sshCommand remote: remote, command: "ansible-inventory --graph"
             sshCommand remote: remote, command: "ansible-playbook my-playbook.yaml"
           }
         }
       }
     }
   }
-} 
+}
