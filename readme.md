@@ -57,6 +57,10 @@ No secrets are stored in Git. All credentials live in Jenkins and are copied to 
 | `ec2-server-key` | SSH username with private key (`ec2-user`) | Ansible Control Node → EC2 instances |
 | `aws-credentials` | Secret file (AWS credentials file) | Boto3 / `aws_ec2` dynamic inventory on the Control Node |
 
+![Jenkins credentials: ansible-server-key, ec2-server-key and aws-credentials](images/jenkins-credentials.png)
+
+*The three global credentials configured in Jenkins (Manage Jenkins → Credentials).*
+
 <br>
 
 ## ⚙️ How the Pipeline Works
