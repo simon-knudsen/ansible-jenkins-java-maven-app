@@ -2,9 +2,7 @@
 
 Automate AWS EC2 server configuration using Ansible as part of a Jenkins CI/CD pipeline.
 
-This project demonstrates how Jenkins can delegate infrastructure configuration to a dedicated Ansible Control Node, which then connects to and configures multiple AWS EC2 instances.
-
-Instead of managing each server manually, Ansible uses a playbook and dynamic AWS inventory to automate the installation of Docker and Docker Compose across the managed instances.
+Jenkins delegates infrastructure configuration to a dedicated **Ansible Control Node**. The Control Node discovers two AWS EC2 instances through a **dynamic inventory** and installs **Docker** and **Docker Compose** on them, with no hardcoded IP addresses and no manual server setup.
 
 <br>
 
@@ -24,19 +22,7 @@ Instead of managing each server manually, Ansible uses a playbook and dynamic AW
 
 <br>
 
-## ✨ Key Features
-
-- **Jenkins CI/CD integration:** Automates the execution of Ansible as part of a Jenkins pipeline.
-- **Dedicated Ansible Control Node:** Separates configuration management from the Jenkins server.
-- **Dynamic AWS inventory:** Discovers EC2 instances in AWS instead of relying on hardcoded IP addresses.
-- **Automated server configuration:** Installs Docker and Docker Compose on managed EC2 instances.
-- **Secure credential handling:** SSH keys and AWS credentials are stored in Jenkins and copied to the Control Node at runtime; nothing secret is committed to Git.
-
-<br>
-
 ## 🏗️ Architecture
-
-The project uses three types of servers:
 
 | Server | Hosted on | Role |
 |---|---|---|
@@ -44,11 +30,9 @@ The project uses three types of servers:
 | Ansible Control Node | DigitalOcean (Ubuntu 24.04) | Receives and executes the Ansible playbook |
 | 2 × Managed Nodes | AWS EC2 (Amazon Linux 2023) | Servers configured by Ansible |
 
-**Important:** Jenkins does not connect directly to the EC2 instances. It transfers the required files and credentials to the Ansible Control Node. Ansible then connects to the managed EC2 instances over SSH.
+Jenkins never connects to the EC2 instances directly. It copies the Ansible files and credentials to the Control Node, and Ansible on the Control Node connects to the EC2 instances over SSH.
 
 ![Jenkins and Ansible architecture](images/ansible-jenkins-architecture.png)
-
-*Complete architecture showing Jenkins delegating server configuration to the Ansible Control Node, which manages the two AWS EC2 instances.*
 
 <br>
 
@@ -61,8 +45,11 @@ The project uses three types of servers:
 | [`ansible/ansible.cfg`](ansible/ansible.cfg) | Ansible settings: inventory, remote user `ec2-user`, SSH key |
 | [`ansible/inventory_aws_ec2.yaml`](ansible/inventory_aws_ec2.yaml) | `aws_ec2` dynamic inventory: running instances in `eu-central-1` |
 | [`ansible/my-playbook.yaml`](ansible/my-playbook.yaml) | Installs Docker + Docker Compose, then verifies the installed versions |
+| [`docs/console-output.txt`](docs/console-output.txt) | Full Jenkins console output of the successful run |
 
-### Jenkins credentials
+### Jenkins Credentials
+
+No secrets are stored in Git. All credentials live in Jenkins and are copied to the Control Node at runtime:
 
 | ID | Type | Used for |
 |---|---|---|
@@ -74,51 +61,39 @@ The project uses three types of servers:
 
 ## ⚙️ How the Pipeline Works
 
-The pipeline consists of three stages:
-
-1. **Declarative: Checkout SCM**: Jenkins clones this repository.
-2. **Copy files to ansible server**: files and credentials are transferred to the Control Node.
-3. **Execute ansible playbook**: the Control Node is prepared and the playbook is run against the EC2 instances.
-
 ![Jenkins Stage View with all three stages green](images/pipeline-overview-green.png)
 
-*Jenkins Stage View of the successful run (build #1): all three stages completed, total run time about 2 min 35 s. The full console output of this build is shown in [Full Pipeline Run](#5-full-pipeline-run) below.*
+*Jenkins Stage View of the successful run (build #1): all three stages completed in about 2 min 35 s.*
+
+### Stage 1: Declarative: Checkout SCM
+Jenkins clones this repository.
+
+### Stage 2: Copy files to ansible server
+Using `ansible-server-key`, Jenkins copies the following to the Control Node:
+- `ansible.cfg`, `inventory_aws_ec2.yaml` and `my-playbook.yaml` → `/root/`
+- the EC2 SSH key (`ec2-server-key`) → `/root/ssh-key.pem`
+- the AWS credentials (`aws-credentials`) → `/root/.aws/credentials`
+
+### Stage 3: Execute ansible playbook
+Jenkins runs three commands on the Control Node:
+1. **`prepare-ansible-server.sh`**: installs Ansible and Boto3 and restricts the permissions of the SSH key and AWS credentials file.
+2. **`ansible-inventory --graph`**: shows which EC2 instances the dynamic inventory discovered. Boto3 uses the AWS credentials to query the AWS API.
+3. **`ansible-playbook my-playbook.yaml`**: configures both EC2 instances:
+   1. Install Docker
+   2. Start the Docker service
+   3. Detect the machine architecture
+   4. Install the matching Docker Compose CLI plugin
+   5. Verify the installation by printing the Docker and Docker Compose versions
 
 <br>
 
-### 1. Copy Files to the Ansible Control Node
+## ✅ Results
 
-Jenkins connects to the Control Node over SSH (`ansible-server-key`) and transfers:
+All excerpts below come from the [full console output](#-full-console-output) of build #1.
 
-- Ansible playbook, configuration file and dynamic inventory configuration → `/root/`
-- SSH private key for the EC2 instances (`ec2-server-key`) → `/root/ssh-key.pem`
-- AWS credentials (`aws-credentials`) → `/root/.aws/credentials`
+**Both EC2 instances discovered by the dynamic inventory:**
 
 ```text
-+ scp -o StrictHostKeyChecking=no ansible/ansible.cfg ansible/inventory_aws_ec2.yaml ansible/my-playbook.yaml root@68.183.43.64:/root
-+ scp **** root@68.183.43.64:/root/ssh-key.pem
-+ ssh -o StrictHostKeyChecking=no root@68.183.43.64 mkdir -p /root/.aws && chmod 700 /root/.aws
-+ scp **** root@68.183.43.64:/root/.aws/credentials
-```
-
-*Jenkins masks the credential file paths as `****` in the log.*
-
-<br>
-
-### 2. Prepare the Control Node
-
-Jenkins runs [`prepare-ansible-server.sh`](prepare-ansible-server.sh) on the Control Node. It installs **Ansible** and **Boto3** non-interactively and restricts the permissions of the SSH key and the AWS credentials file.
-
-The `aws_ec2` inventory plugin uses Boto3 to ask the AWS API which EC2 instances are running. **Boto3 needs AWS credentials to do this.** The pipeline provides them from the Jenkins `aws-credentials` secret file, for an IAM identity that can list EC2 instances.
-
-<br>
-
-### 3. Discover the EC2 Instances
-
-Before running the playbook, the pipeline prints the dynamic inventory. Both EC2 instances are discovered automatically, with no hardcoded IP addresses:
-
-```text
-Executing command on ansible-server[68.183.43.64]: ansible-inventory --graph sudo: false
 @all:
   |--@ungrouped:
   |--@aws_ec2:
@@ -132,22 +107,9 @@ Executing command on ansible-server[68.183.43.64]: ansible-inventory --graph sud
   |  |--ec2-63-179-5-165.eu-central-1.compute.amazonaws.com
 ```
 
-<br>
-
-### 4. Execute the Ansible Playbook
-
-The playbook configures both EC2 instances:
-
-1. Install Docker.
-2. Start the Docker service.
-3. Detect the machine architecture.
-4. Install the matching Docker Compose CLI plugin.
-5. Verify the installation by printing the Docker and Docker Compose versions.
-
-Verification output from both hosts:
+**Docker and Docker Compose installed on both hosts:**
 
 ```text
-TASK [Show installed versions] *************************************************
 ok: [ec2-3-126-249-189.eu-central-1.compute.amazonaws.com] => {
     "msg": [
         "Docker version 25.0.14, build 0bab007",
@@ -162,7 +124,7 @@ ok: [ec2-63-179-5-165.eu-central-1.compute.amazonaws.com] => {
 }
 ```
 
-**PLAY RECAP:** both EC2 hosts were changed, with no failures or unreachable hosts:
+**PLAY RECAP: both hosts changed, no failures, none unreachable:**
 
 ```text
 PLAY RECAP *********************************************************************
@@ -174,12 +136,12 @@ Finished: SUCCESS
 
 <br>
 
-### 5. Full Pipeline Run
+## 📜 Full Console Output
 
-The complete, unedited Jenkins console output of the run is available below (click to expand), and as a file: [`docs/jenkins-console-output.txt`](docs/jenkins-console-output.txt).
+The complete, unedited Jenkins console output of build #1 (also available as [`docs/console-output.txt`](docs/console-output.txt)):
 
 <details>
-<summary><b>📜 Full Jenkins console output (click to expand)</b></summary>
+<summary><b>Click to expand the full Jenkins console output</b></summary>
 
 ```text
 Started by user simon
@@ -542,15 +504,27 @@ Finished: SUCCESS
 
 ## 🔧 Troubleshooting: "no hosts matched"
 
-An earlier run completed in Jenkins but configured nothing:
+An earlier version of the pipeline went green in Jenkins but configured nothing. The playbook output was:
 
-![Failed playbook run: no hosts matched](images/playbook-executed.png)
+```text
+[WARNING]:  * Failed to parse /root/inventory_aws_ec2.yaml with auto plugin:
+Unable to parse config file: /root/.aws/credentials
+[WARNING]: Unable to parse /root/inventory_aws_ec2.yaml as an inventory source
+[WARNING]: No inventory was parsed, only implicit localhost is available
 
-- **Symptom:** `Failed to parse /root/inventory_aws_ec2.yaml`, `Unable to parse config file: /root/.aws/credentials`, followed by `skipping: no hosts matched` for every play and an empty PLAY RECAP.
-- **Cause:** the Ansible Control Node had no valid AWS credentials. Without them, Boto3 cannot query the AWS API, so the `aws_ec2` dynamic inventory returned no hosts. Ansible did not treat this as an error, so the Jenkins build still looked successful.
+PLAY [Install Docker] **********************************************************
+skipping: no hosts matched
+
+PLAY [Install Docker-compose] **************************************************
+skipping: no hosts matched
+
+PLAY RECAP *********************************************************************
+```
+
+- **Cause:** the Ansible Control Node had no valid AWS credentials. Without them, Boto3 cannot query the AWS API, so the `aws_ec2` dynamic inventory returned no hosts. Ansible does not treat an empty inventory as an error, so the build still looked successful.
 - **Fix:**
-  - The AWS credentials are now stored in Jenkins as a **secret file** (`aws-credentials`). The pipeline copies them to `/root/.aws/credentials` on the Control Node.
-  - The pipeline now runs `ansible-inventory --graph` before the playbook, so the discovered hosts are visible in the log.
+  - The AWS credentials are stored in Jenkins as a secret file (`aws-credentials`). The pipeline copies them to `/root/.aws/credentials` on the Control Node.
+  - The pipeline runs `ansible-inventory --graph` before the playbook, so the discovered hosts are visible in the log.
   - The playbook ends with a verification play.
   - The preparation script runs non-interactively (`apt-get install -y`).
 
@@ -559,8 +533,8 @@ An earlier run completed in Jenkins but configured nothing:
 ## 📚 What I Learned
 
 - **Ansible:** Writing playbooks, configuring inventory, and automating server setup.
-- **Dynamic Inventory:** Discovering AWS EC2 instances automatically using the Ansible `aws_ec2` plugin and Boto3, and that the Control Node needs AWS credentials for it to work.
-- **Verifying automation:** A green pipeline is not proof that anything happened. Check the discovered inventory and the PLAY RECAP.
+- **Dynamic Inventory:** Discovering AWS EC2 instances automatically using the `aws_ec2` plugin and Boto3, and that the Control Node needs AWS credentials for it to work.
+- **Verifying automation:** A green pipeline does not prove anything was configured. Check the discovered inventory and the PLAY RECAP.
 - **Jenkins:** Integrating Ansible into a CI/CD pipeline and orchestrating remote execution.
 - **SSH & Credentials:** Managing SSH keys and secret files in Jenkins and transferring them securely between servers.
 - **Linux Administration:** Preparing Ubuntu and Amazon Linux servers using Bash and package managers.
