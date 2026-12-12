@@ -502,34 +502,6 @@ Finished: SUCCESS
 
 <br>
 
-## 🔧 Troubleshooting: "no hosts matched"
-
-An earlier version of the pipeline went green in Jenkins but configured nothing. The playbook output was:
-
-```text
-[WARNING]:  * Failed to parse /root/inventory_aws_ec2.yaml with auto plugin:
-Unable to parse config file: /root/.aws/credentials
-[WARNING]: Unable to parse /root/inventory_aws_ec2.yaml as an inventory source
-[WARNING]: No inventory was parsed, only implicit localhost is available
-
-PLAY [Install Docker] **********************************************************
-skipping: no hosts matched
-
-PLAY [Install Docker-compose] **************************************************
-skipping: no hosts matched
-
-PLAY RECAP *********************************************************************
-```
-
-- **Cause:** the Ansible Control Node had no valid AWS credentials. Without them, Boto3 cannot query the AWS API, so the `aws_ec2` dynamic inventory returned no hosts. Ansible does not treat an empty inventory as an error, so the build still looked successful.
-- **Fix:**
-  - The AWS credentials are stored in Jenkins as a secret file (`aws-credentials`). The pipeline copies them to `/root/.aws/credentials` on the Control Node.
-  - The pipeline runs `ansible-inventory --graph` before the playbook, so the discovered hosts are visible in the log.
-  - The playbook ends with a verification play.
-  - The preparation script runs non-interactively (`apt-get install -y`).
-
-<br>
-
 ## 📚 What I Learned
 
 - **Ansible:** Writing playbooks, configuring inventory, and automating server setup.
